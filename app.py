@@ -18,31 +18,66 @@ from PIL import Image
 from sklearn.neighbors import NearestNeighbors
 
 MODELS_DIR = "models"
-SAMPLES_DIR = "samples"  # حط هنا كام صورة من dataset/test عشان الزوار يجربوا
+SAMPLES_DIR = "samples"                 # صور مثال للهشاشة (من dataset/test)
+FRACTURE_SAMPLES_DIR = "samples_fracture"  # صور مثال للكسور (من fracture_dataset/test)
 DISCLAIMER = ("ده تشخيص مبدئي بالذكاء الاصطناعي ومش مؤكد 100%. "
               "التشخيص الأكيد بيكون بفحص كثافة العظام (DEXA) عند الدكتور.")
+FRACTURE_DISCLAIMER = ("ده تشخيص مبدئي بالذكاء الاصطناعي ومش مؤكد 100%. "
+                       "لو فيه ألم أو ورم أو مش قادر تحرك المكان، روح طوارئ أو دكتور عظام فورًا.")
 
 ADVICE = {
-    "Normal": [("🥛", "حافظ على أكل فيه كالسيوم (لبن، جبنة، زبادي)."),
+    "normal": [("🥛", "حافظ على أكل فيه كالسيوم (لبن، جبنة، زبادي)."),
                ("☀️", "اتعرض للشمس شوية كل يوم عشان فيتامين D."),
                ("🚶", "امشي أو اعمل رياضة بانتظام.")],
-    "Osteopenia": [("🩺", "دي مرحلة قبل الهشاشة — يُفضل تكشف عند دكتور عظام."),
+    "osteopenia": [("🩺", "دي مرحلة قبل الهشاشة — يُفضل تكشف عند دكتور عظام."),
                    ("🥛", "زوّد الكالسيوم وفيتامين D في الأكل (والمكملات باستشارة الدكتور)."),
                    ("🚶", "رياضة تحمّل وزن زي المشي وطلوع السلم."),
                    ("🚭", "قلل التدخين والمشروبات الغازية والكافيين.")],
-    "Osteoporosis": [("🩺", "لازم تروح لدكتور عظام في أقرب وقت لعمل فحص DEXA."),
+    "osteoporosis": [("🩺", "لازم تروح لدكتور عظام في أقرب وقت لعمل فحص DEXA."),
                      ("💡", "خلي بالك من الوقوع: إضاءة كويسة وشيل السجاجيد اللي بتزحلق."),
                      ("💊", "متاخدش أي علاج أو مكملات من غير وصفة الدكتور."),
                      ("📍", "شوف أقرب دكتور عظام من تبويب 'أقرب دكتور'.")],
 }
-LABELS = {  # الاسم بالعربي + اللون + الأيقونة
-    "Normal": ("طبيعي", "#1E9E6A", "✅"),
-    "Osteopenia": ("قلة كثافة العظام", "#E08A00", "⚠️"),
-    "Osteoporosis": ("هشاشة العظام", "#D64545", "🚨"),
+FRACTURE_ADVICE = {
+    "fractured": [("🚑", "روح لدكتور عظام أو طوارئ في أقرب وقت."),
+                  ("🛑", "متحركش المكان المصاب، وثبّته بحاجة جامدة لو تقدر."),
+                  ("🧊", "حط تلج ملفوف في فوطة 15–20 دقيقة عشان الورم."),
+                  ("📍", "شوف أقرب دكتور عظام من تبويب 'أقرب دكتور'.")],
+    "not fractured": [("✅", "الموديل مش شايف كسر واضح في الصورة."),
+                      ("🩺", "لو الألم مستمر أو فيه ورم، اكشف برضه — فيه كسور صغيرة صعب تبان."),
+                      ("🧊", "لو فيه كدمة: راحة + تلج + رفع المكان.")],
+}
+LABELS = {  # الاسم بالعربي + اللون + الأيقونة (المفاتيح بحروف صغيرة)
+    "normal": ("طبيعي", "#1E9E6A", "✅"),
+    "osteopenia": ("قلة كثافة العظام", "#E08A00", "⚠️"),
+    "osteoporosis": ("هشاشة العظام", "#D64545", "🚨"),
+    "fractured": ("فيه كسر", "#D64545", "🚨"),
+    "not fractured": ("مفيش كسر", "#1E9E6A", "✅"),
 }
 
+
+def key(cls):
+    """توحيد اسم الفئة: Not_Fractured / not fractured -> not fractured"""
+    return str(cls).lower().replace("_", " ").replace("-", " ").strip()
+
+# ترجمة أسئلة الاستبيان (داتا سيت Kaggle: Lifestyle Factors Influencing Osteoporosis)
+COL_AR = {"Age": "السن", "Gender": "النوع", "Hormonal Changes": "التغيرات الهرمونية",
+          "Family History": "حد في العيلة عنده هشاشة؟", "Race/Ethnicity": "العِرق",
+          "Body Weight": "الوزن", "Calcium Intake": "الكالسيوم في الأكل",
+          "Vitamin D Intake": "فيتامين D", "Physical Activity": "النشاط البدني",
+          "Smoking": "التدخين", "Alcohol Consumption": "الكحوليات",
+          "Medical Conditions": "أمراض تانية", "Medications": "أدوية بتاخدها",
+          "Prior Fractures": "حصلك كسر قبل كده؟"}
+VAL_AR = {"Male": "ذكر", "Female": "أنثى", "Yes": "أيوه", "No": "لأ", "None": "لا يوجد",
+          "Normal": "طبيعي", "Postmenopausal": "بعد انقطاع الطمث", "Underweight": "أقل من الطبيعي",
+          "Low": "قليل", "Adequate": "كفاية", "Sufficient": "كفاية", "Insufficient": "مش كفاية",
+          "Active": "نشيط", "Sedentary": "قليل الحركة", "Moderate": "متوسط",
+          "Corticosteroids": "كورتيزون", "Rheumatoid Arthritis": "روماتويد",
+          "Hyperthyroidism": "نشاط زيادة في الغدة الدرقية", "Caucasian": "أبيض",
+          "Asian": "آسيوي", "African American": "أفريقي"}
+
 # ================= التصميم (CSS) =================
-st.set_page_config(page_title="عظمة | تشخيص هشاشة العظام", page_icon="🦴",
+st.set_page_config(page_title="Bone Fracture & Osteoporosis Detection", page_icon="🦴",
                    layout="centered", initial_sidebar_state="collapsed")
 
 st.markdown("""
@@ -63,7 +98,7 @@ html, body, [class*="css"], .stApp, p, h1, h2, h3, h4, label, button, input, tex
   color: white; border-radius: 22px; padding: 34px 30px; margin-bottom: 18px;
   box-shadow: 0 10px 30px rgba(14,124,134,.25);
 }
-.hero h1 { color: white !important; font-size: 2.1rem; font-weight: 800; margin: 0; }
+.hero h1 { color: white !important; font-size: 1.9rem; line-height: 1.3; font-weight: 800; margin: 0; }
 .hero p  { color: #E9FBF9 !important; font-size: 1.05rem; margin: 6px 0 0 0; }
 .badges span {
   display: inline-block; background: rgba(255,255,255,.18); padding: 4px 12px;
@@ -111,13 +146,13 @@ html, body, [class*="css"], .stApp, p, h1, h2, h3, h4, label, button, input, tex
 
 # ---------------- تحميل الموديلات ----------------
 @st.cache_resource
-def load_xray_model():
-    path = os.path.join(MODELS_DIR, "xray_model.keras")
+def load_image_model(model_file, classes_file):
+    path = os.path.join(MODELS_DIR, model_file)
     if not os.path.exists(path):
         return None, None
     import tensorflow as tf
     model = tf.keras.models.load_model(path)
-    with open(os.path.join(MODELS_DIR, "classes.json")) as f:
+    with open(os.path.join(MODELS_DIR, classes_file)) as f:
         classes = json.load(f)
     return model, classes
 
@@ -138,9 +173,9 @@ def predict_xray(model, classes, img: Image.Image):
     return {c: float(p) for c, p in zip(classes, probs)}
 
 
-def show_result(probs):
+def show_result(probs, advice, disclaimer):
     best = max(probs, key=probs.get)
-    name, color, icon = LABELS.get(best, (best, "#0E7C86", "🔎"))
+    name, color, icon = LABELS.get(key(best), (best, "#0E7C86", "🔎"))
     st.markdown(f"""
     <div class="card result-card" style="--c:{color}">
       <p class="result-title">{icon} {name}</p>
@@ -149,7 +184,7 @@ def show_result(probs):
 
     bars = ""
     for cls, p in sorted(probs.items(), key=lambda x: -x[1]):
-        n, c, _ = LABELS.get(cls, (cls, "#0E7C86", ""))
+        n, c, _ = LABELS.get(key(cls), (cls, "#0E7C86", ""))
         bars += f"""<div class="bar-row"><div class="bar-label"><span>{n}</span>
                     <b>{p*100:.1f}%</b></div><div class="bar-bg">
                     <div class="bar-fill" style="width:{p*100:.1f}%;background:{c}"></div>
@@ -157,9 +192,50 @@ def show_result(probs):
     st.markdown(f'<div class="card"><b>احتمال كل حالة</b>{bars}</div>', unsafe_allow_html=True)
 
     tips = "".join(f'<div class="tip"><span class="ic">{i}</span><span>{t}</span></div>'
-                   for i, t in ADVICE.get(best, []))
+                   for i, t in advice.get(key(best), []))
     st.markdown(f'<div class="card"><b>💡 نصايح بسيطة</b>{tips}</div>', unsafe_allow_html=True)
-    st.markdown(f'<div class="note">⚠️ {DISCLAIMER}</div>', unsafe_allow_html=True)
+    st.markdown(f'<div class="note">⚠️ {disclaimer}</div>', unsafe_allow_html=True)
+
+
+def image_tab(tab_id, model_file, classes_file, samples_dir, title, hint, train_cmd,
+              advice, disclaimer):
+    """تبويب رفع صورة أشعة + تشخيص (بيستخدم لتبويب الهشاشة وتبويب الكسور)"""
+    model, classes = load_image_model(model_file, classes_file)
+    if model is None:
+        st.warning(f"لسه مفيش موديل. شغّل الأول: {train_cmd}")
+        return
+    st.markdown(f'<div class="card"><b>{title}</b><br>'
+                f'<span style="color:#5B6B7B">{hint}</span></div>', unsafe_allow_html=True)
+    file = st.file_uploader(title, type=["png", "jpg", "jpeg"],
+                            label_visibility="collapsed", key=f"up_{tab_id}")
+
+    samples = []
+    if os.path.isdir(samples_dir):
+        samples = sorted(f for f in os.listdir(samples_dir)
+                         if f.lower().endswith((".png", ".jpg", ".jpeg")))
+    state = f"sample_{tab_id}"
+    if samples:
+        c1, c2 = st.columns([3, 1])
+        pick = c1.selectbox("أو جرّب صورة مثال:", samples,
+                            label_visibility="collapsed", key=f"sel_{tab_id}")
+        if c2.button("جرّب المثال", width="stretch", key=f"btn_{tab_id}"):
+            st.session_state[state] = pick
+
+    img = None
+    if file:
+        img = Image.open(file)
+        st.session_state.pop(state, None)
+    elif st.session_state.get(state):
+        img = Image.open(os.path.join(samples_dir, st.session_state[state]))
+
+    if img is not None:
+        col_img, col_res = st.columns([2, 3])
+        with col_img:
+            st.image(img, width="stretch")
+        with col_res:
+            with st.spinner("الموديل بيحلل الصورة..."):
+                probs = predict_xray(model, classes, img)
+            show_result(probs, advice, disclaimer)
 
 
 # ---------------- K-Nearest: أقرب دكتور ----------------
@@ -190,50 +266,25 @@ def chatbot_reply(msg: str) -> str:
 # ================= واجهة الموقع =================
 st.markdown("""
 <div class="hero">
-  <h1>🦴 عَظمة</h1>
-  <p>تشخيص مبدئي لهشاشة العظام من صورة الأشعة بالذكاء الاصطناعي</p>
-  <div class="badges"><span>🧠 Deep Learning</span><span>💬 شات بوت</span>
+  <h1 style="direction:ltr;text-align:right !important">🦴 Bone Fracture &amp; Osteoporosis Detection</h1>
+  <p>كشف مبدئي للكسور وهشاشة العظام من صورة الأشعة بالذكاء الاصطناعي</p>
+  <div class="badges"><span>🦴 كشف الكسور</span><span>🧠 Deep Learning</span><span>💬 شات بوت</span>
   <span>📍 أقرب دكتور (KNN)</span></div>
 </div>""", unsafe_allow_html=True)
 
-tab1, tab2, tab3, tab4 = st.tabs(["📷 رفع أشعة", "📋 استبيان", "💬 شات بوت", "📍 أقرب دكتور"])
+tab0, tab1, tab2, tab3, tab4 = st.tabs(
+    ["🩻 كشف الكسور", "📷 هشاشة العظام", "📋 استبيان", "💬 شات بوت", "📍 أقرب دكتور"])
+
+with tab0:
+    image_tab("fracture", "fracture_model.keras", "fracture_classes.json", FRACTURE_SAMPLES_DIR,
+              "ارفع صورة أشعة للعضمة المصابة", "أي مكان في الجسم: إيد، رجل، كوع، كتف، حوض... (PNG أو JPG)",
+              "python train_xray.py --data fracture_dataset --name fracture --clean",
+              FRACTURE_ADVICE, FRACTURE_DISCLAIMER)
 
 with tab1:
-    model, classes = load_xray_model()
-    if model is None:
-        st.warning("لسه مفيش موديل أشعة. شغّل الأول: python train_xray.py --data dataset")
-    else:
-        st.markdown('<div class="card"><b>ارفع صورة أشعة الركبة</b><br>'
-                    '<span style="color:#5B6B7B">PNG أو JPG — ويُفضل تكون صورة واضحة</span></div>',
-                    unsafe_allow_html=True)
-        file = st.file_uploader("ارفع الصورة", type=["png", "jpg", "jpeg"],
-                                label_visibility="collapsed")
-
-        samples = []
-        if os.path.isdir(SAMPLES_DIR):
-            samples = sorted(f for f in os.listdir(SAMPLES_DIR)
-                             if f.lower().endswith((".png", ".jpg", ".jpeg")))
-        if samples:
-            c1, c2 = st.columns([3, 1])
-            pick = c1.selectbox("أو جرّب صورة مثال:", samples, label_visibility="collapsed")
-            if c2.button("جرّب المثال", width="stretch"):
-                st.session_state.sample = pick
-
-        img = None
-        if file:
-            img = Image.open(file)
-            st.session_state.pop("sample", None)
-        elif st.session_state.get("sample"):
-            img = Image.open(os.path.join(SAMPLES_DIR, st.session_state.sample))
-
-        if img is not None:
-            col_img, col_res = st.columns([2, 3])
-            with col_img:
-                st.image(img, width="stretch")
-            with col_res:
-                with st.spinner("الموديل بيحلل الصورة..."):
-                    probs = predict_xray(model, classes, img)
-                show_result(probs)
+    image_tab("osteo", "xray_model.keras", "classes.json", SAMPLES_DIR,
+              "ارفع صورة أشعة الركبة", "لكشف هشاشة العظام — PNG أو JPG ويُفضل تكون صورة واضحة",
+              "python train_xray.py --data dataset", ADVICE, DISCLAIMER)
 
 with tab2:
     bundle = load_tabular_model()
@@ -249,9 +300,10 @@ with tab2:
             with cols[i % 2]:
                 if col in bundle["cat_cols"]:
                     opts = sorted(ref[col].fillna("None").astype(str).unique()) if ref is not None else ["None"]
-                    inputs[col] = st.selectbox(col, opts)
+                    inputs[col] = st.selectbox(COL_AR.get(col, col), opts,
+                                               format_func=lambda v: VAL_AR.get(v, v))
                 else:
-                    inputs[col] = st.number_input(col, value=50)
+                    inputs[col] = st.number_input(COL_AR.get(col, col), min_value=0, max_value=110, value=50)
         if st.button("احسب الخطر", type="primary"):
             model_t = bundle["model"]
             proba = model_t.predict_proba(pd.DataFrame([inputs]))[0]
@@ -291,9 +343,11 @@ with tab4:
         st.map(res.rename(columns={"lat": "latitude", "lon": "longitude"}))
 
 with st.expander("ℹ️ عن المشروع وإزاي تستخدمه"):
-    st.write("موقع بيستخدم شبكة عصبية (MobileNetV2) متدربة على آلاف صور أشعة الركبة "
-             "عشان يفرّق بين العظم الطبيعي وقلة الكثافة والهشاشة.")
-    st.write("1. ارفع صورة أشعة ركبة  \n2. شوف النتيجة والنصايح  \n3. اسأل الشات بوت  \n4. دوّر على أقرب دكتور")
+    st.write("الموقع فيه موديلين ذكاء اصطناعي (MobileNetV2 - Transfer Learning): "
+             "واحد متدرب على آلاف صور الأشعة عشان يكتشف الكسور في أي مكان في الجسم، "
+             "والتاني متدرب على أشعة الركبة عشان يفرّق بين العظم الطبيعي وقلة الكثافة والهشاشة.")
+    st.write("1. اختار التبويب (كسور أو هشاشة) وارفع صورة الأشعة  \n2. شوف النتيجة والنصايح  \n"
+             "3. اسأل الشات بوت  \n4. دوّر على أقرب دكتور")
 
-st.markdown('<p class="footer">تشخيص مبدئي لهشاشة العظام بالذكاء الاصطناعي 🦴</p>',
+st.markdown('<p class="footer">Bone Fracture &amp; Osteoporosis Detection 🦴</p>',
             unsafe_allow_html=True)
